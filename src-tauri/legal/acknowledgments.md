@@ -60,10 +60,10 @@ regenerate inventories with `scripts/regen-credits.sh`).
 
 | Crate | Role | License |
 | ----- | ---- | ------- |
-| `mongreldb-core` 0.67.1 | Embedded storage engine | MIT OR Apache-2.0 |
-| `mongreldb-query` 0.67.1 | SQL / DataFusion query layer | MIT OR Apache-2.0 |
-| `mongreldb-client` 0.67.1 | HTTP client for mongreldb-server | MIT OR Apache-2.0 |
-| `mongreldb-kit` 0.67.1 | Kit schema sidecar for demo roots | MIT OR Apache-2.0 |
+| `mongreldb-core` 0.70.0 | Embedded storage engine | MIT OR Apache-2.0 |
+| `mongreldb-query` 0.70.0 | SQL / DataFusion query layer | MIT OR Apache-2.0 |
+| `mongreldb-client` 0.70.0 | HTTP client for mongreldb-server | MIT OR Apache-2.0 |
+| `mongreldb-kit` 0.70.0 | Kit schema sidecar for demo roots | MIT OR Apache-2.0 |
 | `arrow` | Columnar batches | Apache-2.0 |
 
 ### Embeddings
@@ -87,8 +87,8 @@ Direct packages from root `package.json` (versions resolved in
 | ------- | ------- | ---- | ------- |
 | `react` | 19.3.1 | UI | MIT |
 | `react-dom` | 19.3.1 | UI DOM renderer | MIT |
-| `@tauri-apps/api` | 2.12.5 | Frontend bridge | Apache-2.0 OR MIT |
-| `@tauri-apps/plugin-dialog` | 2.8.4 | Dialog plugin client | MIT OR Apache-2.0 |
+| `@tauri-apps/api` | 2.13.0 | Frontend bridge | Apache-2.0 OR MIT |
+| `@tauri-apps/plugin-dialog` | 2.9.0 | Dialog plugin client | MIT OR Apache-2.0 |
 | `@tauri-apps/plugin-opener` | 2.7.3 | Opener plugin client | MIT OR Apache-2.0 |
 
 Transitive runtime package used by React:
@@ -101,11 +101,11 @@ Transitive runtime package used by React:
 
 | Package | Version | Role | License |
 | ------- | ------- | ---- | ------- |
-| `@tauri-apps/cli` | 2.12.5 | Tauri CLI | Apache-2.0 OR MIT |
-| `vite` | 8.3.8 | Bundler / dev server | MIT |
-| `@vitejs/plugin-react` | 6.3.0 | React plugin for Vite | MIT |
+| `@tauri-apps/cli` | 2.13.1 | Tauri CLI | Apache-2.0 OR MIT |
+| `vite` | 8.4.4 | Bundler / dev server | MIT |
+| `@vitejs/plugin-react` | 6.3.1 | React plugin for Vite | MIT |
 | `typescript` | 7.0.2 | Type checking | Apache-2.0 |
-| `@types/react` | 19.3.0 | Type definitions | MIT |
+| `@types/react` | 19.3.4 | Type definitions | MIT |
 | `@types/react-dom` | 19.3.0 | Type definitions | MIT |
 
 The complete installed npm tree (runtime + build tooling), versions, and full

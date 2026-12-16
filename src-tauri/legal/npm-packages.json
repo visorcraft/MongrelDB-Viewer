@@ -1,49 +1,49 @@
 [
   {
     "name": "@oxc-project/types",
-    "version": "0.156.0",
+    "version": "0.162.0",
     "license": "MIT",
     "repository": "https://github.com/oxc-project/oxc",
     "role": "dev"
   },
   {
     "name": "@rolldown/binding-linux-x64-gnu",
-    "version": "1.2.19",
+    "version": "1.5.0",
     "license": "MIT",
     "repository": "https://github.com/rolldown/rolldown",
     "role": "dev"
   },
   {
     "name": "@rolldown/pluginutils",
-    "version": "1.1.1",
+    "version": "1.1.2",
     "license": "MIT",
     "repository": "https://github.com/rolldown/plugins",
     "role": "dev"
   },
   {
     "name": "@tauri-apps/api",
-    "version": "2.12.5",
+    "version": "2.13.0",
     "license": "Apache-2.0 OR MIT",
     "repository": "https://github.com/tauri-apps/tauri",
     "role": "runtime"
   },
   {
     "name": "@tauri-apps/cli",
-    "version": "2.12.5",
+    "version": "2.13.1",
     "license": "Apache-2.0 OR MIT",
     "repository": "https://github.com/tauri-apps/tauri",
     "role": "dev"
   },
   {
     "name": "@tauri-apps/cli-linux-x64-gnu",
-    "version": "2.12.5",
+    "version": "2.13.1",
     "license": "Apache-2.0 OR MIT",
     "repository": "https://github.com/tauri-apps/tauri",
     "role": "dev"
   },
   {
     "name": "@tauri-apps/plugin-dialog",
-    "version": "2.8.4",
+    "version": "2.9.0",
     "license": "MIT OR Apache-2.0",
     "repository": "https://github.com/tauri-apps/plugins-workspace",
     "role": "runtime"
@@ -57,7 +57,7 @@
   },
   {
     "name": "@types/react",
-    "version": "19.3.0",
+    "version": "19.3.4",
     "license": "MIT",
     "repository": "https://github.com/DefinitelyTyped/DefinitelyTyped",
     "role": "dev"
@@ -78,14 +78,14 @@
   },
   {
     "name": "@vitejs/plugin-react",
-    "version": "6.3.0",
+    "version": "6.3.1",
     "license": "MIT",
     "repository": "https://github.com/vitejs/vite-plugin-react",
     "role": "dev"
   },
   {
     "name": "csstype",
-    "version": "3.2.3",
+    "version": "3.2.4",
     "license": "MIT",
     "repository": "https://github.com/frenic/csstype",
     "role": "dev"
@@ -141,7 +141,7 @@
   },
   {
     "name": "postcss",
-    "version": "8.5.33",
+    "version": "8.5.35",
     "license": "MIT",
     "repository": "postcss/postcss",
     "role": "dev"
@@ -162,7 +162,7 @@
   },
   {
     "name": "rolldown",
-    "version": "1.2.19",
+    "version": "1.5.0",
     "license": "MIT",
     "repository": "https://github.com/rolldown/rolldown",
     "role": "dev"
@@ -176,7 +176,7 @@
   },
   {
     "name": "source-map-js",
-    "version": "1.2.2",
+    "version": "1.3.0",
     "license": "BSD-3-Clause",
     "repository": "7rulnik/source-map-js",
     "role": "dev"
@@ -197,7 +197,7 @@
   },
   {
     "name": "vite",
-    "version": "8.3.8",
+    "version": "8.4.4",
     "license": "MIT",
     "repository": "https://github.com/vitejs/vite",
     "role": "dev"
