@@ -1,6 +1,6 @@
 [package]
 name = "mongreldb-viewer"
-version = "1.12.1"
+version = "1.12.2"
 description = "MongrelDB Viewer - Signal Deck for AI-native columnar databases"
 authors = ["Visorcraft"]
 edition = "2021"
@@ -45,15 +45,15 @@ dirs = "7"
 
 # Best-fitting MongrelDB stack for Tauri: embed core for direct files,
 # plus the official HTTP client for mongreldb-server multi-client access.
-# Aligned train with crates.io 0.70.3.
+# Aligned train with crates.io 0.70.4.
 # mongreldb-kit is used only to write kit_schema.json on demo create so the
 # resulting root is openable by Kit-backed clients (e.g. Mongrel desktop).
 # Runtime direct mode still uses core/query; server schema inspection uses
 # mongreldb-client's kit_schema HTTP surface.
-mongreldb-core = "0.70.3"
-mongreldb-query = "0.70.3"
-mongreldb-client = "0.70.3"
-mongreldb-kit = "0.70.3"
+mongreldb-core = "0.70.4"
+mongreldb-query = "0.70.4"
+mongreldb-client = "0.70.4"
+mongreldb-kit = "0.70.4"
 
 # Local dense embeddings (default model: all-MiniLM-L6-v2, 384 dims).
 # Text only: image-models pulls an unused image/AV1 stack.
