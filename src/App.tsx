@@ -36,6 +36,7 @@ import {
   type TableDetail,
 } from "./lib/api";
 import { loadRecents, pushRecent, type RecentConnection } from "./lib/recents";
+import { bm25IndexesOn, resolveBm25Column } from "./lib/bm25";
 import { paletteShortcutLabel, paletteShortcutParts } from "./lib/platform";
 import { AboutHub } from "./components/AboutPages";
 import { CommandPalette, type PaletteAction } from "./components/CommandPalette";
@@ -115,6 +116,7 @@ function chipClass(kind: string): string {
   if (k.includes("bitmap")) return "bitmap";
   if (k.includes("learned") || k === "pgm") return "pgm";
   if (k.includes("fm")) return "fm";
+  if (k.includes("bm25")) return "bm25";
   if (k === "ann" || k.includes("hnsw")) return "ann";
   if (k.includes("sparse")) return "sparse";
   if (k.includes("minhash") || k.includes("lsh")) return "minhash";
@@ -129,6 +131,8 @@ function prettyIndexKind(kind: string): string {
       return "Range";
     case "FmIndex":
       return "Text";
+    case "Bm25":
+      return "BM25";
     case "Ann":
       return "ANN";
     case "Sparse":
@@ -173,6 +177,8 @@ function annIndexOn(detail: TableDetail | null) {
   return detail?.indexes.find((i) => i.kind.toLowerCase().includes("ann")) ?? null;
 }
 
+export { bm25IndexesOn, resolveBm25Column };
+
 export default function App() {
   const [view, setView] = useState<View>("deck");
   const [aboutSub, setAboutSub] = useState<AboutSub>("about");
@@ -198,9 +204,12 @@ export default function App() {
   const [demoUsed, setDemoUsedState] = useState(false);
   const contentRef = useRef<HTMLElement | null>(null);
 
-  // ANN
+  // ANN / BM25
   const [annTable, setAnnTable] = useState("");
   const [annTextCol, setAnnTextCol] = useState("body");
+  const annTextColRef = useRef(annTextCol);
+  annTextColRef.current = annTextCol;
+  const [bm25Col, setBm25Col] = useState("");
   const [annTableDetail, setAnnTableDetail] = useState<TableDetail | null>(null);
   const [annQuery, setAnnQuery] = useState("AI-native retrieval with dense vectors");
   const [annK, setAnnK] = useState(3);
@@ -306,8 +315,10 @@ export default function App() {
     getTable(annTable)
       .then((d) => {
         if (cancelled) return;
+        const nextText = preferTextColumn(d.columns, annTextColRef.current);
         setAnnTableDetail(d);
-        setAnnTextCol((cur) => preferTextColumn(d.columns, cur));
+        setAnnTextCol(nextText);
+        setBm25Col((curBm25) => resolveBm25Column(d, curBm25, nextText));
       })
       .catch((e) => {
         if (!cancelled) setError(String(e));
@@ -762,6 +773,14 @@ export default function App() {
       await afterReindex();
     });
 
+  const handleSelectAnnTextCol = (next: string) => {
+    setAnnTextCol(next);
+    const detail = annTableDetail?.name === (annTable || selectedTable) ? annTableDetail : null;
+    if (bm25IndexesOn(detail).some((idx) => idx.columnName === next)) {
+      setBm25Col(next);
+    }
+  };
+
   const onBm25 = () =>
     withBusy(async () => {
       const table = annTable || selectedTable;
@@ -771,8 +790,11 @@ export default function App() {
         return;
       }
       const detail = annTableDetail?.name === table ? annTableDetail : null;
-      const bm25Index = detail?.indexes.find((index) => index.kind.toLowerCase().includes("bm25"));
-      const column = bm25Index?.columnName || annTextCol;
+      if (!detail) {
+        setError(`BM25 metadata for \`${table}\` is still loading. Try again.`);
+        return;
+      }
+      const column = resolveBm25Column(detail, bm25Col, annTextCol);
       if (!column) {
         setError(`Pick a BM25 text column on \`${table}\`.`);
         return;
@@ -1231,7 +1253,9 @@ export default function App() {
                     annTable={annTable}
                     setAnnTable={setAnnTable}
                     annTextCol={annTextCol}
-                    setAnnTextCol={setAnnTextCol}
+                    setAnnTextCol={handleSelectAnnTextCol}
+                    bm25Col={bm25Col}
+                    setBm25Col={setBm25Col}
                     annTableDetail={annTableDetail}
                     annQuery={annQuery}
                     setAnnQuery={setAnnQuery}
@@ -1715,7 +1739,7 @@ function Deck({
                           </span>
                         )}
                         {t.hasBm25 && (
-                          <span className="chip fm" title="BM25 text retrieval">
+                          <span className="chip bm25" title="BM25 text retrieval">
                             BM25
                           </span>
                         )}
@@ -1963,6 +1987,8 @@ function AnnView(props: {
   setAnnTable: (v: string) => void;
   annTextCol: string;
   setAnnTextCol: (v: string) => void;
+  bm25Col: string;
+  setBm25Col: (v: string) => void;
   annTableDetail: TableDetail | null;
   annQuery: string;
   setAnnQuery: (v: string) => void;
@@ -1993,11 +2019,20 @@ function AnnView(props: {
     384;
   const activeQuant = activeAnn?.ann?.quantization;
   const activeAlgo = activeAnn?.ann?.algorithm ?? "hnsw";
-  const textCols = textColumnOptions(props.annTableDetail?.columns ?? []);
+  const schemaLoaded = props.annTableDetail?.name === props.annTable;
+  const activeDetail = schemaLoaded ? props.annTableDetail : null;
+  const bm25Cols = Array.from(
+    new Set(bm25IndexesOn(activeDetail).map((idx) => idx.columnName)),
+  );
+  const activeBm25Col = resolveBm25Column(
+    activeDetail,
+    props.bm25Col,
+    props.annTextCol,
+  );
+  const textCols = textColumnOptions(activeDetail?.columns ?? []);
   const hasTextSource = textCols.length > 0;
   const textColValid = !!props.annTextCol && textCols.some((c) => c.name === props.annTextCol);
   const isServer = props.overview.connectionMode === "server";
-  const schemaLoaded = props.annTableDetail?.name === props.annTable;
   // Install only when we can actually embed from a real text column on a direct open.
   const canEnable =
     !props.busy && !isServer && !annReady && schemaLoaded && hasTextSource && textColValid;
@@ -2005,6 +2040,8 @@ function AnnView(props: {
   // Rebuild does not require a text column (index-only); re-embed is optional if selected.
   const canRebuild = !props.busy && !isServer && annReady && schemaLoaded && !!activeAnn;
   const canSearch = !props.busy && annReady && !!activeAnn;
+  const canBm25Search =
+    !props.busy && !!selected?.hasBm25 && schemaLoaded && !!activeBm25Col;
   const installLabel = `Enable 384-d ${prettyAlgorithm(props.annAlgorithm)} ${prettyQuantization(props.annQuantization)} + embed with MiniLM`;
   const rebuildLabel = `Rebuild as ${prettyAlgorithm(props.annAlgorithm)} ${prettyQuantization(props.annQuantization)}`;
   const quantChanging =
@@ -2342,14 +2379,36 @@ function AnnView(props: {
               uses the BM25 retriever directly and does not require embeddings
               or ANN.
             </p>
+            {bm25Cols.length > 0 && (
+              <div className="field">
+                <label htmlFor="bm25-col">BM25 column</label>
+                <span className="field-hint">
+                  Indexed text column on <code>{props.annTable || "this table"}</code>
+                </span>
+                <select
+                  id="bm25-col"
+                  className="control"
+                  value={activeBm25Col}
+                  onChange={(e) => props.setBm25Col(e.target.value)}
+                >
+                  {bm25Cols.map((col) => (
+                    <option key={col} value={col}>
+                      {col}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div className="field-actions">
               <button
                 className="btn primary"
-                disabled={!selected?.hasBm25}
+                disabled={!canBm25Search}
                 onClick={props.onBm25}
                 title={
                   selected?.hasBm25
-                    ? "Run BM25 search on this table"
+                    ? activeBm25Col
+                      ? `Run BM25 search on ${props.annTable}.${activeBm25Col}`
+                      : `Loading BM25 metadata for ${props.annTable}`
                     : "Create a BM25 index on a text column before searching"
                 }
               >
@@ -2374,9 +2433,13 @@ function AnnView(props: {
                 ? " · native retrieve_text"
                 : props.result.searchMode === "sql_ann_exact"
                   ? " · SQL ann_search_exact"
-                  : props.result.columns.some((c) => c === "exact_score")
-                    ? " · ranked by exact_score"
-                    : ""}
+                  : props.result.searchMode === "native_bm25"
+                    ? " · native BM25"
+                    : props.result.searchMode === "sql_bm25"
+                      ? " · SQL BM25"
+                      : props.result.columns.some((c) => c === "exact_score")
+                        ? " · ranked by exact_score"
+                        : ""}
             </span>
           </div>
           <div className="panel-body">

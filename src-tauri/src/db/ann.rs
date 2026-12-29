@@ -6,8 +6,8 @@ use crate::db::sql::run_sql;
 use crate::embeddings::{EmbeddingHub, DEFAULT_DIM, DEFAULT_PROVIDER_ID};
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    Bm25SearchRequest, InstallAnnRequest, InstallAnnResult, SearchProvenance, SemanticSearchRequest,
-    SqlRequest, SqlResult,
+    Bm25SearchRequest, InstallAnnRequest, InstallAnnResult, SearchProvenance,
+    SemanticSearchRequest, SqlRequest, SqlResult,
 };
 
 /// Install an ANN surface on a table.
@@ -981,55 +981,116 @@ fn core_value_json(v: &Value) -> serde_json::Value {
     }
 }
 
-/// Direct BM25 retrieval through the engine retriever, with SQL fallback for
-/// server connections.
+/// Direct BM25 retrieval through the database-level authorized search path
+/// (enforcing column grants, RLS, masking, and single-snapshot consistency),
+/// with schema-aware SQL projection for server connections.
 pub async fn bm25_search_on_connection(
     db: &crate::db::connection::SharedConnection,
     req: Bm25SearchRequest,
 ) -> AppResult<SqlResult> {
     let started = std::time::Instant::now();
     let k = req.k.unwrap_or(5).clamp(1, 100);
-    let direct = {
+    enum Bm25Target {
+        Direct(DbSession),
+        Server(mongreldb_client::MongrelClient),
+    }
+    let target = {
         let guard = db.read();
         let conn = guard.as_ref().ok_or(AppError::NoDatabase)?;
         match conn {
-            crate::db::connection::Connection::Direct(d) => Some(DbSession {
+            crate::db::connection::Connection::Direct(d) => Bm25Target::Direct(DbSession {
                 path: d.path.clone(),
                 database: std::sync::Arc::clone(&d.database),
                 session: std::sync::Arc::clone(&d.session),
                 opened_at: d.opened_at,
                 credentials_required: d.credentials_required,
             }),
-            crate::db::connection::Connection::Server(_) => None,
+            crate::db::connection::Connection::Server(s) => Bm25Target::Server(s.client.clone()),
         }
     };
 
-    if let Some(direct) = direct {
-        let column_id = table_column_id(&direct, &req.table, &req.column)?;
-        let handle = direct.database.table(&req.table).map_err(AppError::db)?;
-        let mut table = handle.lock();
-        let hits = table
-            .retrieve(&mongreldb_core::query::Retriever::Bm25 {
-                column_id,
-                query: req.query.clone(),
-                k,
-            })
-            .map_err(AppError::db)?;
-        drop(table);
-        let (columns, rows) = hydrate_retrieve_hits(&direct, &req.table, &hits)?;
-        return Ok(SqlResult {
-            row_count: rows.len(),
-            columns,
-            rows,
-            truncated: false,
-            elapsed_ms: started.elapsed().as_millis() as u64,
-            statement_kind: "bm25_search".into(),
-            search_mode: Some("native_bm25".into()),
-            provenance: None,
-        });
+    if let Bm25Target::Direct(direct) = target {
+        let principal = direct.database.principal_snapshot();
+        const MAX_SCHEMA_ATTEMPTS: usize = 3;
+        for attempt in 0..MAX_SCHEMA_ATTEMPTS {
+            let (expected_schema_id, column_id, projection_ids) = {
+                let handle = direct.database.table(&req.table).map_err(AppError::db)?;
+                let guard = handle.lock();
+                let schema = guard.schema();
+                let column_id = schema
+                    .columns
+                    .iter()
+                    .find(|c| c.name == req.column)
+                    .map(|c| c.id)
+                    .ok_or_else(|| {
+                        AppError::msg(format!(
+                            "column `{}` not found on `{}`",
+                            req.column, req.table
+                        ))
+                    })?;
+                let projection_ids = select_direct_bm25_projection(
+                    &direct.database,
+                    &req.table,
+                    schema,
+                    column_id,
+                    principal.as_ref(),
+                );
+                (schema.schema_id, column_id, projection_ids)
+            };
+            let request = mongreldb_core::query::SearchRequest {
+                must: Vec::new(),
+                retrievers: vec![mongreldb_core::query::NamedRetriever {
+                    name: "bm25".into(),
+                    weight: 1.0,
+                    retriever: mongreldb_core::query::Retriever::Bm25 {
+                        column_id,
+                        query: req.query.clone(),
+                        k,
+                    },
+                }],
+                fusion: mongreldb_core::query::Fusion::ReciprocalRank { constant: 60 },
+                rerank: None,
+                limit: k,
+                projection: Some(projection_ids.clone()),
+            };
+            let (hits, observed_schema) = direct
+                .database
+                .search_for_current_principal_with_schema(&req.table, &request)
+                .map_err(AppError::db)?;
+            if observed_schema.schema_id != expected_schema_id && attempt + 1 < MAX_SCHEMA_ATTEMPTS
+            {
+                continue;
+            }
+            let projection_meta = projection_meta_from_schema(&observed_schema, &projection_ids);
+            let (columns, rows) = format_authorized_search_hits(&projection_meta, &hits);
+            return Ok(SqlResult {
+                row_count: rows.len(),
+                columns,
+                rows,
+                truncated: false,
+                elapsed_ms: started.elapsed().as_millis() as u64,
+                statement_kind: "bm25_search".into(),
+                search_mode: Some("native_bm25".into()),
+                provenance: None,
+            });
+        }
+        unreachable!("loop always returns on the final attempt");
     }
 
-    let projection = "id";
+    let Bm25Target::Server(client) = target else {
+        unreachable!("Direct branch returned above");
+    };
+    let table_for_schema = req.table.clone();
+    let column_for_schema = req.column.clone();
+    let schema_client = client.clone();
+    let projection =
+        tokio::task::spawn_blocking(move || match schema_client.kit_schema(&table_for_schema) {
+            Ok(schema) => server_bm25_projection(&schema, &column_for_schema),
+            Err(_) => column_for_schema,
+        })
+        .await
+        .map_err(|e| AppError::msg(format!("schema task failed: {e}")))?;
+
     let payload = serde_json::json!({
         "retrievers": [{
             "name": "bm25",
@@ -1037,24 +1098,201 @@ pub async fn bm25_search_on_connection(
         }],
         "limit": k
     });
-    let sql = format!(
-        "SELECT * FROM hybrid_search_scored('{}','{}','{}')",
-        req.table.replace('\'', "''"),
-        payload.to_string().replace('\'', "''"),
-        projection
-    );
-    let work = {
+    let build_sql = |proj: &str| {
+        format!(
+            "SELECT * FROM hybrid_search_scored('{}','{}','{}')",
+            req.table.replace('\'', "''"),
+            payload.to_string().replace('\'', "''"),
+            proj.replace('\'', "''"),
+        )
+    };
+    let primary_work = {
         let guard = db.read();
         let conn = guard.as_ref().ok_or(AppError::NoDatabase)?;
         conn.sql_work(SqlRequest {
-            sql,
+            sql: build_sql(&projection),
             max_rows: Some(k),
         })?
     };
-    let mut raw = work.run().await?;
+    let mut raw = match primary_work.run().await {
+        Ok(res) => res,
+        Err(first_err) if projection != req.column => {
+            let fallback_work = {
+                let guard = db.read();
+                let conn = guard.as_ref().ok_or(AppError::NoDatabase)?;
+                conn.sql_work(SqlRequest {
+                    sql: build_sql(&req.column),
+                    max_rows: Some(k),
+                })?
+            };
+            fallback_work.run().await.map_err(|_| first_err)?
+        }
+        Err(err) => return Err(err),
+    };
     raw.search_mode = Some("sql_bm25".into());
     raw.statement_kind = "bm25_search".into();
     Ok(raw)
+}
+
+fn select_direct_bm25_projection(
+    database: &mongreldb_core::Database,
+    table: &str,
+    schema: &mongreldb_core::schema::Schema,
+    search_column_id: u16,
+    principal: Option<&mongreldb_core::auth::Principal>,
+) -> Vec<u16> {
+    let allowed: Vec<&mongreldb_core::schema::ColumnDef> = schema
+        .columns
+        .iter()
+        .filter(|c| !matches!(c.ty, TypeId::Embedding { .. }))
+        .filter(|c| {
+            c.id == search_column_id
+                || database
+                    .require_columns_for(
+                        table,
+                        mongreldb_core::auth::ColumnOperation::Select,
+                        &[c.id],
+                        principal,
+                    )
+                    .is_ok()
+        })
+        .collect();
+    let mut selected_ids: Vec<u16> = Vec::new();
+    for c in &allowed {
+        if c.flags.contains(ColumnFlags::PRIMARY_KEY) && !selected_ids.contains(&c.id) {
+            selected_ids.push(c.id);
+        }
+    }
+    if allowed.iter().any(|c| c.id == search_column_id) && !selected_ids.contains(&search_column_id)
+    {
+        selected_ids.push(search_column_id);
+    }
+    for c in &allowed {
+        if selected_ids.len() >= 10 {
+            break;
+        }
+        if !selected_ids.contains(&c.id) {
+            selected_ids.push(c.id);
+        }
+    }
+    // Emit chosen column IDs in table schema order.
+    allowed
+        .into_iter()
+        .filter(|c| selected_ids.contains(&c.id))
+        .map(|c| c.id)
+        .collect()
+}
+
+/// Resolve output column labels for projected IDs from the exact table schema
+/// observed on the authorized search read generation.
+fn projection_meta_from_schema(
+    schema: &mongreldb_core::schema::Schema,
+    projection_ids: &[u16],
+) -> Vec<(u16, String)> {
+    projection_ids
+        .iter()
+        .filter_map(|id| {
+            schema
+                .columns
+                .iter()
+                .find(|c| c.id == *id)
+                .map(|c| (c.id, c.name.clone()))
+        })
+        .collect()
+}
+
+fn format_authorized_search_hits(
+    col_meta: &[(u16, String)],
+    hits: &[mongreldb_core::query::SearchHit],
+) -> (Vec<String>, Vec<Vec<serde_json::Value>>) {
+    let mut columns = vec![
+        "rank".into(),
+        "score_kind".into(),
+        "score".into(),
+        "row_id".into(),
+    ];
+    for (_, name) in col_meta {
+        columns.push(name.clone());
+    }
+    let mut rows = Vec::with_capacity(hits.len());
+    for hit in hits {
+        let (score_kind, score_value) = hit
+            .components
+            .first()
+            .map(|c| match c.raw_score {
+                mongreldb_core::query::RetrieverScore::AnnHammingDistance(d) => {
+                    ("ann_hamming_distance", f64::from(d))
+                }
+                mongreldb_core::query::RetrieverScore::AnnCosineDistance(d) => {
+                    ("ann_cosine_distance", f64::from(d))
+                }
+                mongreldb_core::query::RetrieverScore::SparseDotProduct(v) => {
+                    ("sparse_dot_product", v)
+                }
+                mongreldb_core::query::RetrieverScore::MinHashEstimatedJaccard(v) => {
+                    ("minhash_estimated_jaccard", f64::from(v))
+                }
+                mongreldb_core::query::RetrieverScore::Bm25(v) => ("bm25", v),
+            })
+            .unwrap_or(("fused", hit.final_score));
+        let mut row = vec![
+            serde_json::json!(hit.final_rank),
+            serde_json::json!(score_kind),
+            serde_json::json!(score_value),
+            crate::db::sql::json_u64(hit.row_id.0),
+        ];
+        for (id, _) in col_meta {
+            let cell = hit
+                .cells
+                .iter()
+                .find(|(cid, _)| cid == id)
+                .map(|(_, v)| core_value_json(v))
+                .unwrap_or(serde_json::Value::Null);
+            row.push(cell);
+        }
+        rows.push(row);
+    }
+    (columns, rows)
+}
+
+fn server_bm25_projection(
+    schema: &mongreldb_client::TableSchemaInfo,
+    search_column: &str,
+) -> String {
+    server_table_projection(schema, Some(search_column))
+}
+
+fn server_table_projection(
+    schema: &mongreldb_client::TableSchemaInfo,
+    priority_column: Option<&str>,
+) -> String {
+    let mut cols: Vec<String> = Vec::new();
+    let is_embedding = |ty: &str| ty.to_ascii_lowercase().contains("embedding");
+    for col in &schema.columns {
+        if col.primary_key && !is_embedding(&col.ty) && !cols.contains(&col.name) {
+            cols.push(col.name.clone());
+        }
+    }
+    if let Some(search_column) = priority_column {
+        if let Some(col) = schema.columns.iter().find(|c| c.name == search_column) {
+            if !cols.contains(&col.name) {
+                cols.push(col.name.clone());
+            }
+        }
+    }
+    for col in &schema.columns {
+        if cols.len() >= 8 {
+            break;
+        }
+        if !is_embedding(&col.ty) && !cols.contains(&col.name) {
+            cols.push(col.name.clone());
+        }
+    }
+    if cols.is_empty() {
+        priority_column.unwrap_or("id").to_string()
+    } else {
+        cols.join(",")
+    }
 }
 
 /// Shared path for Tauri commands and MCP: Direct → full `semantic_search`;
@@ -1065,27 +1303,48 @@ pub async fn semantic_search_on_connection(
     req: SemanticSearchRequest,
 ) -> AppResult<crate::models::SqlResult> {
     // Prefer direct: clone session handles under the lock, then run unlocked.
-    let direct = {
+    enum SemanticTarget {
+        Direct(DbSession),
+        Server(mongreldb_client::MongrelClient),
+    }
+    let target = {
         let guard = db.read();
         let conn = guard.as_ref().ok_or(AppError::NoDatabase)?;
         match conn {
-            crate::db::connection::Connection::Direct(d) => Some(DbSession {
+            crate::db::connection::Connection::Direct(d) => SemanticTarget::Direct(DbSession {
                 path: d.path.clone(),
                 database: std::sync::Arc::clone(&d.database),
                 session: std::sync::Arc::clone(&d.session),
                 opened_at: d.opened_at,
                 credentials_required: d.credentials_required,
             }),
-            crate::db::connection::Connection::Server(_) => None,
+            crate::db::connection::Connection::Server(s) => {
+                SemanticTarget::Server(s.client.clone())
+            }
         }
     };
 
-    if let Some(direct) = direct {
+    if let SemanticTarget::Direct(direct) = target {
         return semantic_search(&direct, embeddings, req).await;
     }
 
-    // Server: same SQL semantics (exact_rerank → ann_search_exact).
-    let proj_cols = resolve_exact_projection(None, &req);
+    let SemanticTarget::Server(client) = target else {
+        unreachable!("Direct branch returned above");
+    };
+    // Server: same SQL semantics (exact_rerank → ann_search_exact), resolving
+    // schema projection when none was specified instead of assuming `id`.
+    let proj_cols = match req.projection.as_deref() {
+        Some(p) if !p.is_empty() && p != "*" => p.to_string(),
+        _ => {
+            let table_for_schema = req.table.clone();
+            tokio::task::spawn_blocking(move || match client.kit_schema(&table_for_schema) {
+                Ok(schema) => server_table_projection(&schema, None),
+                Err(_) => "id".into(),
+            })
+            .await
+            .map_err(|e| AppError::msg(format!("schema task failed: {e}")))?
+        }
+    };
     let (k, primary_sql, fallback_sql) = plan_semantic_search(embeddings, &req, &proj_cols)?;
     let (primary, fallback) = {
         let guard = db.read();
@@ -1279,8 +1538,14 @@ mod tests {
     #[tokio::test]
     async fn bm25_search_ranks_text_hits() {
         let root = temp_root("bm25-search");
-        let db = DbSession::open(&root, None, None, None, crate::db::session::OpenMode::Create)
-            .expect("create");
+        let db = DbSession::open(
+            &root,
+            None,
+            None,
+            None,
+            crate::db::session::OpenMode::Create,
+        )
+        .expect("create");
         crate::db::sql::run_sql(
             &db,
             SqlRequest {
@@ -1325,5 +1590,367 @@ mod tests {
         assert_eq!(result.search_mode.as_deref(), Some("native_bm25"));
         assert!(result.row_count >= 1, "expected BM25 hits, got {result:?}");
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn bm25_direct_search_enforces_rls_and_column_masking() {
+        let root = temp_root("bm25-auth-rls-mask");
+        let admin = DbSession::open(
+            &root,
+            None,
+            None,
+            None,
+            crate::db::session::OpenMode::Create,
+        )
+        .expect("create");
+        crate::db::sql::run_sql(
+            &admin,
+            SqlRequest {
+                sql: "CREATE TABLE docs (doc_id BIGINT PRIMARY KEY, owner TEXT, body TEXT, secret TEXT)".into(),
+                max_rows: None,
+            },
+        )
+        .await
+        .expect("create table");
+        crate::db::sql::run_sql(
+            &admin,
+            SqlRequest {
+                sql: "CREATE INDEX docs_body ON docs USING bm25 (body)".into(),
+                max_rows: None,
+            },
+        )
+        .await
+        .expect("create bm25");
+        crate::db::sql::run_sql(
+            &admin,
+            SqlRequest {
+                sql: "INSERT INTO docs (doc_id, owner, body, secret) VALUES \
+                      (1, 'alice', 'portfolio losses after earnings', 'alice-secret'), \
+                      (2, 'bob', 'portfolio losses in secret memo', 'bob-secret')"
+                    .into(),
+                max_rows: None,
+            },
+        )
+        .await
+        .expect("insert");
+        admin
+            .database
+            .enable_auth("admin", "admin-pass-123")
+            .expect("enable auth");
+        admin
+            .database
+            .create_user("alice", "alice-pass-123")
+            .expect("create alice");
+        admin.database.create_role("reader").expect("create role");
+        admin
+            .database
+            .grant_permission(
+                "reader",
+                mongreldb_core::auth::Permission::Select {
+                    table: "docs".into(),
+                },
+            )
+            .expect("grant select");
+        admin
+            .database
+            .grant_role("alice", "reader")
+            .expect("grant role");
+        crate::db::sql::run_sql(
+            &admin,
+            SqlRequest {
+                sql: "CREATE POLICY docs_owner ON docs FOR SELECT USING (owner = 'alice')".into(),
+                max_rows: None,
+            },
+        )
+        .await
+        .expect("rls policy");
+        crate::db::sql::run_sql(
+            &admin,
+            SqlRequest {
+                sql: "ALTER TABLE docs ENABLE ROW LEVEL SECURITY".into(),
+                max_rows: None,
+            },
+        )
+        .await
+        .expect("enable rls");
+        crate::db::sql::run_sql(
+            &admin,
+            SqlRequest {
+                sql: "CREATE MASK mask_secret ON docs(secret) USING REDACT '[REDACTED]' EXCEPT (admin)".into(),
+                max_rows: None,
+            },
+        )
+        .await
+        .expect("mask");
+        drop(admin);
+
+        let alice = DbSession::open(
+            &root,
+            Some("alice"),
+            Some("alice-pass-123"),
+            None,
+            crate::db::session::OpenMode::Open,
+        )
+        .expect("open alice");
+        let shared = std::sync::Arc::new(parking_lot::RwLock::new(Some(
+            crate::db::connection::Connection::Direct(alice),
+        )));
+        let result = bm25_search_on_connection(
+            &shared,
+            Bm25SearchRequest {
+                table: "docs".into(),
+                column: "body".into(),
+                query: "portfolio".into(),
+                k: Some(5),
+            },
+        )
+        .await
+        .expect("authorized bm25 search");
+        assert_eq!(result.row_count, 1, "RLS must filter bob's row: {result:?}");
+        let doc_id_idx = result
+            .columns
+            .iter()
+            .position(|c| c == "doc_id")
+            .expect("doc_id col");
+        let secret_idx = result
+            .columns
+            .iter()
+            .position(|c| c == "secret")
+            .expect("secret col");
+        assert_eq!(result.rows[0][doc_id_idx], serde_json::json!(1));
+        assert_eq!(
+            result.rows[0][secret_idx],
+            serde_json::json!("[REDACTED]"),
+            "column mask must redact secret: {result:?}"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn bm25_direct_search_enforces_column_grants() {
+        let root = temp_root("bm25-auth-col-grants");
+        let admin = DbSession::open(
+            &root,
+            None,
+            None,
+            None,
+            crate::db::session::OpenMode::Create,
+        )
+        .expect("create");
+        crate::db::sql::run_sql(
+            &admin,
+            SqlRequest {
+                sql: "CREATE TABLE docs (doc_id BIGINT PRIMARY KEY, body TEXT, secret TEXT)".into(),
+                max_rows: None,
+            },
+        )
+        .await
+        .expect("create table");
+        crate::db::sql::run_sql(
+            &admin,
+            SqlRequest {
+                sql: "CREATE INDEX docs_body ON docs USING bm25 (body)".into(),
+                max_rows: None,
+            },
+        )
+        .await
+        .expect("create bm25");
+        crate::db::sql::run_sql(
+            &admin,
+            SqlRequest {
+                sql: "INSERT INTO docs (doc_id, body, secret) VALUES (1, 'portfolio earnings', 'top-secret')".into(),
+                max_rows: None,
+            },
+        )
+        .await
+        .expect("insert");
+        admin
+            .database
+            .enable_auth("admin", "admin-pass-123")
+            .expect("enable auth");
+        admin
+            .database
+            .create_user("body_reader", "pass-123")
+            .expect("create body_reader");
+        admin
+            .database
+            .create_role("body_only")
+            .expect("create role");
+        admin
+            .database
+            .grant_permission(
+                "body_only",
+                mongreldb_core::auth::Permission::SelectColumns {
+                    table: "docs".into(),
+                    columns: vec!["doc_id".into(), "body".into()],
+                },
+            )
+            .expect("grant partial columns");
+        admin
+            .database
+            .grant_role("body_reader", "body_only")
+            .expect("grant role");
+
+        admin
+            .database
+            .create_user("id_reader", "pass-123")
+            .expect("create id_reader");
+        admin
+            .database
+            .create_role("id_only")
+            .expect("create id_only");
+        admin
+            .database
+            .grant_permission(
+                "id_only",
+                mongreldb_core::auth::Permission::SelectColumns {
+                    table: "docs".into(),
+                    columns: vec!["doc_id".into()],
+                },
+            )
+            .expect("grant id only");
+        admin
+            .database
+            .grant_role("id_reader", "id_only")
+            .expect("grant role");
+        drop(admin);
+
+        // User with SelectColumns(doc_id, body) gets hits without `secret`.
+        let reader = DbSession::open(
+            &root,
+            Some("body_reader"),
+            Some("pass-123"),
+            None,
+            crate::db::session::OpenMode::Open,
+        )
+        .expect("open body_reader");
+        let shared = std::sync::Arc::new(parking_lot::RwLock::new(Some(
+            crate::db::connection::Connection::Direct(reader),
+        )));
+        let res = bm25_search_on_connection(
+            &shared,
+            Bm25SearchRequest {
+                table: "docs".into(),
+                column: "body".into(),
+                query: "portfolio".into(),
+                k: Some(5),
+            },
+        )
+        .await
+        .expect("permitted column bm25 search");
+        assert_eq!(res.row_count, 1);
+        assert!(res.columns.iter().any(|c| c == "doc_id"));
+        assert!(res.columns.iter().any(|c| c == "body"));
+        assert!(
+            !res.columns.iter().any(|c| c == "secret"),
+            "ungranted column must not be projected: {res:?}"
+        );
+        drop(shared);
+
+        // User without Select on `body` must fail closed.
+        let id_only = DbSession::open(
+            &root,
+            Some("id_reader"),
+            Some("pass-123"),
+            None,
+            crate::db::session::OpenMode::Open,
+        )
+        .expect("open id_reader");
+        let shared_denied = std::sync::Arc::new(parking_lot::RwLock::new(Some(
+            crate::db::connection::Connection::Direct(id_only),
+        )));
+        let err = bm25_search_on_connection(
+            &shared_denied,
+            Bm25SearchRequest {
+                table: "docs".into(),
+                column: "body".into(),
+                query: "portfolio".into(),
+                k: Some(5),
+            },
+        )
+        .await
+        .expect_err("search on ungranted BM25 column must fail closed");
+        let msg = err.to_string().to_ascii_lowercase();
+        assert!(
+            msg.contains("permission") || msg.contains("denied") || msg.contains("unauthorized"),
+            "expected auth failure, got: {msg}"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn server_bm25_projection_uses_actual_pk_and_columns_without_id() {
+        let schema = mongreldb_client::TableSchemaInfo {
+            schema_id: 1,
+            columns: vec![
+                mongreldb_client::ColumnMeta {
+                    id: 1,
+                    name: "doc_id".into(),
+                    ty: "Int64".into(),
+                    primary_key: true,
+                    nullable: false,
+                    auto_increment: false,
+                    embedding_source: None,
+                },
+                mongreldb_client::ColumnMeta {
+                    id: 2,
+                    name: "embedding".into(),
+                    ty: "Embedding(384)".into(),
+                    primary_key: false,
+                    nullable: true,
+                    auto_increment: false,
+                    embedding_source: None,
+                },
+                mongreldb_client::ColumnMeta {
+                    id: 3,
+                    name: "body".into(),
+                    ty: "Bytes".into(),
+                    primary_key: false,
+                    nullable: false,
+                    auto_increment: false,
+                    embedding_source: None,
+                },
+            ],
+            indexes: vec![],
+            constraints: mongreldb_client::ConstraintMeta::default(),
+        };
+        let proj = server_bm25_projection(&schema, "body");
+        assert_eq!(proj, "doc_id,body");
+        assert!(!proj.split(',').any(|c| c == "id"));
+    }
+
+    #[test]
+    fn projection_meta_uses_observed_schema_names_and_skips_dropped_columns() {
+        let observed = mongreldb_core::schema::Schema {
+            schema_id: 2,
+            columns: vec![
+                mongreldb_core::schema::ColumnDef {
+                    id: 1,
+                    name: "doc_id".into(),
+                    ty: TypeId::Int64,
+                    flags: ColumnFlags::empty().with(ColumnFlags::PRIMARY_KEY),
+                    default_value: None,
+                    embedding_source: None,
+                },
+                mongreldb_core::schema::ColumnDef {
+                    id: 3,
+                    name: "article_body".into(),
+                    ty: TypeId::Bytes,
+                    flags: ColumnFlags::empty(),
+                    default_value: None,
+                    embedding_source: None,
+                },
+            ],
+            indexes: vec![],
+            constraints: Default::default(),
+            colocation: vec![],
+            clustered: false,
+        };
+        // Column id 2 was dropped and column id 3 was renamed to `article_body`.
+        let meta = projection_meta_from_schema(&observed, &[1, 2, 3]);
+        assert_eq!(
+            meta,
+            vec![(1, "doc_id".to_string()), (3, "article_body".to_string())]
+        );
     }
 }
