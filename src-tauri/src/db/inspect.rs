@@ -46,6 +46,7 @@ pub fn table_summary(db: &DbSession, name: &str) -> AppResult<TableSummary> {
     let mut has_fm = false;
     let mut has_bitmap = false;
     let mut has_learned_range = false;
+    let mut has_bm25 = false;
     for idx in &schema.indexes {
         match idx.kind {
             IndexKind::Ann => has_ann = true,
@@ -54,6 +55,7 @@ pub fn table_summary(db: &DbSession, name: &str) -> AppResult<TableSummary> {
             IndexKind::FmIndex => has_fm = true,
             IndexKind::Bitmap => has_bitmap = true,
             IndexKind::LearnedRange => has_learned_range = true,
+            IndexKind::Bm25 => has_bm25 = true,
         }
     }
     let embedding_dims: Vec<u32> = schema
@@ -76,6 +78,7 @@ pub fn table_summary(db: &DbSession, name: &str) -> AppResult<TableSummary> {
         has_fm,
         has_bitmap,
         has_learned_range,
+        has_bm25,
         embedding_dims,
     })
 }
@@ -173,6 +176,7 @@ pub fn table_detail(db: &DbSession, name: &str) -> AppResult<TableDetail> {
         ann: 0,
         sparse: 0,
         minhash: 0,
+        bm25: 0,
     };
     for idx in &schema.indexes {
         match idx.kind {
@@ -182,6 +186,7 @@ pub fn table_detail(db: &DbSession, name: &str) -> AppResult<TableDetail> {
             IndexKind::Ann => radar.ann += 1,
             IndexKind::Sparse => radar.sparse += 1,
             IndexKind::MinHash => radar.minhash += 1,
+            IndexKind::Bm25 => radar.bm25 += 1,
         }
     }
 
@@ -390,6 +395,7 @@ fn index_kind_name(kind: IndexKind) -> &'static str {
         IndexKind::LearnedRange => "LearnedRange",
         IndexKind::MinHash => "MinHash",
         IndexKind::Sparse => "Sparse",
+        IndexKind::Bm25 => "Bm25",
     }
 }
 
@@ -525,6 +531,19 @@ fn options_summary_for(kind: &str, options: &IndexOptions) -> Option<String> {
             return Some(format!("epsilon={}", lr.epsilon));
         }
     }
+    if k.contains("bm25") {
+        if let Some(bm25) = &options.bm25 {
+            return Some(format!(
+                "k1={} · b={} · lowercase={} · stopwords={} · stemming={}",
+                bm25.k1,
+                bm25.b,
+                bm25.analyzer.lowercase,
+                bm25.analyzer.stopwords,
+                bm25.analyzer.stemming
+            ));
+        }
+        return Some("k1=1.2 · b=0.75 (default)".into());
+    }
     None
 }
 
@@ -555,6 +574,9 @@ pub fn describe_embedding_source(src: &EmbeddingSource) -> String {
             "generated_column · {} / {} @ {}",
             spec.provider_id, spec.model_id, spec.model_version
         ),
+        EmbeddingSource::GeneratedSparse { source_column, .. } => {
+            format!("generated_sparse · column {source_column}")
+        }
     }
 }
 

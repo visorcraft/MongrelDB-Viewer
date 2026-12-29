@@ -44,6 +44,7 @@ pub fn run() {
             commands::install_dense_ann,
             commands::reindex_database,
             commands::semantic_search,
+            commands::bm25_search,
             commands::ensure_local_embeddings,
             commands::configure_remote_embeddings,
             commands::list_embedding_models,

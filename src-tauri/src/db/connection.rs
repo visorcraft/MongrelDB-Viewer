@@ -205,6 +205,7 @@ fn server_table_summary(s: &ServerSession, name: &str) -> AppResult<TableSummary
     let mut has_fm = false;
     let mut has_bitmap = false;
     let mut has_learned_range = false;
+    let mut has_bm25 = false;
     for idx in &schema.indexes {
         let k = idx.kind.to_ascii_lowercase();
         if k.contains("ann") {
@@ -213,6 +214,8 @@ fn server_table_summary(s: &ServerSession, name: &str) -> AppResult<TableSummary
             has_sparse = true;
         } else if k.contains("minhash") {
             has_minhash = true;
+        } else if k.contains("bm25") {
+            has_bm25 = true;
         } else if k.contains("fm") {
             has_fm = true;
         } else if k.contains("bitmap") {
@@ -237,6 +240,7 @@ fn server_table_summary(s: &ServerSession, name: &str) -> AppResult<TableSummary
         has_fm,
         has_bitmap,
         has_learned_range,
+        has_bm25,
         embedding_dims,
     })
 }
@@ -306,6 +310,7 @@ fn server_table_detail(s: &ServerSession, name: &str) -> AppResult<TableDetail> 
         ann: 0,
         sparse: 0,
         minhash: 0,
+        bm25: 0,
     };
     for idx in &schema.indexes {
         let k = idx.kind.to_ascii_lowercase();
@@ -315,6 +320,8 @@ fn server_table_detail(s: &ServerSession, name: &str) -> AppResult<TableDetail> 
             radar.sparse += 1;
         } else if k.contains("minhash") {
             radar.minhash += 1;
+        } else if k.contains("bm25") {
+            radar.bm25 += 1;
         } else if k.contains("fm") {
             radar.fm_index += 1;
         } else if k.contains("bitmap") {

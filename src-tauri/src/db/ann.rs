@@ -6,8 +6,8 @@ use crate::db::sql::run_sql;
 use crate::embeddings::{EmbeddingHub, DEFAULT_DIM, DEFAULT_PROVIDER_ID};
 use crate::error::{AppError, AppResult};
 use crate::models::{
-    InstallAnnRequest, InstallAnnResult, SearchProvenance, SemanticSearchRequest, SqlRequest,
-    SqlResult,
+    Bm25SearchRequest, InstallAnnRequest, InstallAnnResult, SearchProvenance, SemanticSearchRequest,
+    SqlRequest, SqlResult,
 };
 
 /// Install an ANN surface on a table.
@@ -914,6 +914,7 @@ fn hydrate_retrieve_hits(
             mongreldb_core::query::RetrieverScore::MinHashEstimatedJaccard(v) => {
                 ("minhash_estimated_jaccard", f64::from(v))
             }
+            mongreldb_core::query::RetrieverScore::Bm25(v) => ("bm25", v),
         };
         let mut row = vec![
             serde_json::json!(hit.rank),
@@ -978,6 +979,82 @@ fn core_value_json(v: &Value) -> serde_json::Value {
             Err(_) => serde_json::Value::Null,
         },
     }
+}
+
+/// Direct BM25 retrieval through the engine retriever, with SQL fallback for
+/// server connections.
+pub async fn bm25_search_on_connection(
+    db: &crate::db::connection::SharedConnection,
+    req: Bm25SearchRequest,
+) -> AppResult<SqlResult> {
+    let started = std::time::Instant::now();
+    let k = req.k.unwrap_or(5).clamp(1, 100);
+    let direct = {
+        let guard = db.read();
+        let conn = guard.as_ref().ok_or(AppError::NoDatabase)?;
+        match conn {
+            crate::db::connection::Connection::Direct(d) => Some(DbSession {
+                path: d.path.clone(),
+                database: std::sync::Arc::clone(&d.database),
+                session: std::sync::Arc::clone(&d.session),
+                opened_at: d.opened_at,
+                credentials_required: d.credentials_required,
+            }),
+            crate::db::connection::Connection::Server(_) => None,
+        }
+    };
+
+    if let Some(direct) = direct {
+        let column_id = table_column_id(&direct, &req.table, &req.column)?;
+        let handle = direct.database.table(&req.table).map_err(AppError::db)?;
+        let mut table = handle.lock();
+        let hits = table
+            .retrieve(&mongreldb_core::query::Retriever::Bm25 {
+                column_id,
+                query: req.query.clone(),
+                k,
+            })
+            .map_err(AppError::db)?;
+        drop(table);
+        let (columns, rows) = hydrate_retrieve_hits(&direct, &req.table, &hits)?;
+        return Ok(SqlResult {
+            row_count: rows.len(),
+            columns,
+            rows,
+            truncated: false,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+            statement_kind: "bm25_search".into(),
+            search_mode: Some("native_bm25".into()),
+            provenance: None,
+        });
+    }
+
+    let projection = "id";
+    let payload = serde_json::json!({
+        "retrievers": [{
+            "name": "bm25",
+            "bm25": { "column": req.column, "query": req.query, "k": k }
+        }],
+        "limit": k
+    });
+    let sql = format!(
+        "SELECT * FROM hybrid_search_scored('{}','{}','{}')",
+        req.table.replace('\'', "''"),
+        payload.to_string().replace('\'', "''"),
+        projection
+    );
+    let work = {
+        let guard = db.read();
+        let conn = guard.as_ref().ok_or(AppError::NoDatabase)?;
+        conn.sql_work(SqlRequest {
+            sql,
+            max_rows: Some(k),
+        })?
+    };
+    let mut raw = work.run().await?;
+    raw.search_mode = Some("sql_bm25".into());
+    raw.statement_kind = "bm25_search".into();
+    Ok(raw)
 }
 
 /// Shared path for Tauri commands and MCP: Direct → full `semantic_search`;
@@ -1196,6 +1273,57 @@ mod tests {
         assert_eq!(source, Some(EmbeddingSource::SuppliedByApplication));
         drop(handle);
         drop(db);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn bm25_search_ranks_text_hits() {
+        let root = temp_root("bm25-search");
+        let db = DbSession::open(&root, None, None, None, crate::db::session::OpenMode::Create)
+            .expect("create");
+        crate::db::sql::run_sql(
+            &db,
+            SqlRequest {
+                sql: "CREATE TABLE docs (id BIGINT PRIMARY KEY, body TEXT)".into(),
+                max_rows: None,
+            },
+        )
+        .await
+        .expect("create table");
+        crate::db::sql::run_sql(
+            &db,
+            SqlRequest {
+                sql: "CREATE INDEX docs_body ON docs USING bm25 (body)".into(),
+                max_rows: None,
+            },
+        )
+        .await
+        .expect("create bm25");
+        crate::db::sql::run_sql(
+            &db,
+            SqlRequest {
+                sql: "INSERT INTO docs (id, body) VALUES (1, 'portfolio losses after earnings'), (2, 'sunny weather and travel plans')".into(),
+                max_rows: None,
+            },
+        )
+        .await
+        .expect("insert");
+        let shared = std::sync::Arc::new(parking_lot::RwLock::new(Some(
+            crate::db::connection::Connection::Direct(db),
+        )));
+        let result = bm25_search_on_connection(
+            &shared,
+            Bm25SearchRequest {
+                table: "docs".into(),
+                column: "body".into(),
+                query: "portfolio".into(),
+                k: Some(2),
+            },
+        )
+        .await
+        .expect("bm25 search");
+        assert_eq!(result.search_mode.as_deref(), Some("native_bm25"));
+        assert!(result.row_count >= 1, "expected BM25 hits, got {result:?}");
         let _ = std::fs::remove_dir_all(root);
     }
 }

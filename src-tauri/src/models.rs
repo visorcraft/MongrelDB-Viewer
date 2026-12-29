@@ -55,6 +55,7 @@ pub struct TableSummary {
     pub has_fm: bool,
     pub has_bitmap: bool,
     pub has_learned_range: bool,
+    pub has_bm25: bool,
     pub embedding_dims: Vec<u32>,
 }
 
@@ -158,6 +159,7 @@ pub struct IndexRadar {
     pub ann: usize,
     pub sparse: usize,
     pub minhash: usize,
+    pub bm25: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -322,6 +324,15 @@ pub struct SemanticSearchRequest {
     /// Optional cosine-similarity floor (exact path only). Drops weak hits so
     /// unrelated queries like "banana" do not fill the entire top-k list.
     pub min_score: Option<f32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bm25SearchRequest {
+    pub table: String,
+    pub column: String,
+    pub query: String,
+    pub k: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

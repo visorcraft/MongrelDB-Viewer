@@ -21,6 +21,7 @@ import {
   openServer,
   probeChat,
   reindexDatabase,
+  bm25Search,
   semanticSearch,
   setDemoUsed,
   startMcp,
@@ -761,6 +762,34 @@ export default function App() {
       await afterReindex();
     });
 
+  const onBm25 = () =>
+    withBusy(async () => {
+      const table = annTable || selectedTable;
+      const tableMeta = overview?.tables.find((t) => t.name === table);
+      if (!tableMeta?.hasBm25) {
+        setError(`Table \`${table}\` has no BM25 index yet.`);
+        return;
+      }
+      const detail = annTableDetail?.name === table ? annTableDetail : null;
+      const bm25Index = detail?.indexes.find((index) => index.kind.toLowerCase().includes("bm25"));
+      const column = bm25Index?.columnName || annTextCol;
+      if (!column) {
+        setError(`Pick a BM25 text column on \`${table}\`.`);
+        return;
+      }
+      const k = Math.max(1, Math.min(100, Math.floor(annK) || 3));
+      const res = await bm25Search({
+        table,
+        column,
+        query: annQuery,
+        k,
+      });
+      setAnnResult(res);
+      setOk(
+        `BM25 top-${k} on \`${table}.${column}\` · ${res.rowCount} hits · ${res.elapsedMs} ms`,
+      );
+    });
+
   const onSemantic = () =>
     withBusy(async () => {
       const table = annTable || selectedTable;
@@ -1218,6 +1247,7 @@ export default function App() {
                     setAnnProductSubvectors={setAnnProductSubvectors}
                     onInstallAnn={onInstallAnn}
                     onSemantic={onSemantic}
+                    onBm25={onBm25}
                     result={annResult}
                     busy={busy}
                     modelsNote={modelsNote}
@@ -1469,6 +1499,7 @@ function Deck({
     bitmap: overview.tables.filter((t) => t.hasBitmap).length,
     range: overview.tables.filter((t) => t.hasLearnedRange).length,
     fm: overview.tables.filter((t) => t.hasFm).length,
+    bm25: overview.tables.filter((t) => t.hasBm25).length,
     ann: annTables,
     sparse: overview.tables.filter((t) => t.hasSparse).length,
     minhash: overview.tables.filter((t) => t.hasMinhash).length,
@@ -1564,6 +1595,7 @@ function Deck({
                 ["Bitmap", caps.bitmap, "bitmap"],
                 ["Range", caps.range, "pgm"],
                 ["Text", caps.fm, "fm"],
+                ["BM25", caps.bm25, "bm25"],
                 ["ANN", caps.ann, "ann"],
                 ["Sparse", caps.sparse, "sparse"],
                 ["MinHash", caps.minhash, "minhash"],
@@ -1682,6 +1714,11 @@ function Deck({
                             Text
                           </span>
                         )}
+                        {t.hasBm25 && (
+                          <span className="chip fm" title="BM25 text retrieval">
+                            BM25
+                          </span>
+                        )}
                         {t.hasAnn && (
                           <span className="chip ann" title="ANN index">
                             ANN
@@ -1747,6 +1784,7 @@ function TableView({
     radar?.bitmap ?? 0,
     radar?.learnedRange ?? 0,
     radar?.fmIndex ?? 0,
+    radar?.bm25 ?? 0,
     radar?.ann ?? 0,
     radar?.sparse ?? 0,
     radar?.minhash ?? 0,
@@ -1847,6 +1885,7 @@ function TableView({
                     ["Bitmap", radar.bitmap],
                     ["LearnedRange", radar.learnedRange],
                     ["FM-index", radar.fmIndex],
+                    ["BM25", radar.bm25],
                     ["ANN", radar.ann],
                     ["Sparse", radar.sparse],
                     ["MinHash", radar.minhash],
@@ -1939,6 +1978,7 @@ function AnnView(props: {
   setAnnProductSubvectors: (v: number) => void;
   onInstallAnn: (opts?: { reembed?: boolean; rebuild?: boolean }) => void;
   onSemantic: () => void;
+  onBm25: () => void;
   result: SqlResult | null;
   busy: boolean;
   modelsNote: string;
@@ -2288,6 +2328,37 @@ function AnnView(props: {
               <p className="field-hint" style={{ marginTop: 10 }}>
                 Semantic search only runs on tables that already have an ANN
                 index (look for “vector ready”).
+              </p>
+            )}
+          </div>
+        </div>
+        <div className="panel">
+          <div className="panel-header">
+            <h2>BM25 search</h2>
+          </div>
+          <div className="panel-body ann-search-form">
+            <p className="field-lede">
+              Rank text with MongrelDB&apos;s in-engine BM25 index. This path
+              uses the BM25 retriever directly and does not require embeddings
+              or ANN.
+            </p>
+            <div className="field-actions">
+              <button
+                className="btn primary"
+                disabled={!selected?.hasBm25}
+                onClick={props.onBm25}
+                title={
+                  selected?.hasBm25
+                    ? "Run BM25 search on this table"
+                    : "Create a BM25 index on a text column before searching"
+                }
+              >
+                Search (BM25)
+              </button>
+            </div>
+            {!selected?.hasBm25 && (
+              <p className="field-hint" style={{ marginTop: 10 }}>
+                BM25 search runs on tables that already have a BM25 index.
               </p>
             )}
           </div>

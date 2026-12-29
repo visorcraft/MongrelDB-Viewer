@@ -311,6 +311,14 @@ pub async fn semantic_search(
 }
 
 #[tauri::command]
+pub async fn bm25_search(
+    state: State<'_, AppState>,
+    req: Bm25SearchRequest,
+) -> AppResult<SqlResult> {
+    db::bm25_search_on_connection(&state.db, req).await
+}
+
+#[tauri::command]
 pub fn ensure_local_embeddings(state: State<'_, AppState>) -> AppResult<Vec<ProviderInfo>> {
     state.embeddings.ensure_local_default()?;
     Ok(state.embeddings.list_providers())

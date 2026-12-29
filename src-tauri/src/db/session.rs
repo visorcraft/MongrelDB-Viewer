@@ -722,6 +722,15 @@ fn core_type_to_kit(ty: &TypeId) -> (KitColumnType, Option<u32>) {
     }
 }
 
+fn logical_index_name(physical: &str, column: &str) -> String {
+    let suffix = format!("_{column}");
+    physical
+        .strip_suffix(&suffix)
+        .filter(|logical| !logical.is_empty())
+        .unwrap_or(physical)
+        .to_string()
+}
+
 fn kit_index_from_core(idx: &IndexDef, column_name: String) -> KitIndex {
     let kind = match idx.kind {
         CoreIndexKind::Bitmap => KitIndexKind::Bitmap,
@@ -730,9 +739,10 @@ fn kit_index_from_core(idx: &IndexDef, column_name: String) -> KitIndex {
         CoreIndexKind::LearnedRange => KitIndexKind::LearnedRange,
         CoreIndexKind::MinHash => KitIndexKind::MinHash,
         CoreIndexKind::Sparse => KitIndexKind::Sparse,
+        CoreIndexKind::Bm25 => KitIndexKind::Bm25,
     };
     let mut kit = KitIndex {
-        name: idx.name.clone(),
+        name: logical_index_name(&idx.name, &column_name),
         columns: vec![column_name],
         unique: false,
         kind,
@@ -777,6 +787,13 @@ fn kit_index_from_core(idx: &IndexDef, column_name: String) -> KitIndex {
     }
     if let Some(minhash) = &idx.options.minhash {
         kit.minhash_permutations = Some(minhash.permutations);
+    }
+    if let Some(bm25) = &idx.options.bm25 {
+        kit.bm25_k1 = Some(bm25.k1);
+        kit.bm25_b = Some(bm25.b);
+        kit.bm25_lowercase = Some(bm25.analyzer.lowercase);
+        kit.bm25_stopwords = Some(bm25.analyzer.stopwords);
+        kit.bm25_stemming = Some(bm25.analyzer.stemming);
     }
     kit
 }

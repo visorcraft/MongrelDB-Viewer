@@ -603,6 +603,13 @@ table.data tr:hover td {
   border-color: #ffd166;
 }
 
+.chip.bm25,
+.chip.Bm25 {
+  color: #1a1400;
+  background: #ffe08a;
+  border-color: #ffe08a;
+}
+
 .chip.ann,
 .chip.Ann {
   color: #1a0314;
@@ -625,7 +632,7 @@ table.data tr:hover td {
 }
 
 /* fallback generic chip */
-.chip:not([class*="bitmap"]):not([class*="Bitmap"]):not([class*="pgm"]):not([class*="Learned"]):not([class*="fm"]):not([class*="Fm"]):not([class*="ann"]):not([class*="Ann"]):not([class*="sparse"]):not([class*="Sparse"]):not([class*="minhash"]):not([class*="MinHash"]) {
+.chip:not([class*="bitmap"]):not([class*="Bitmap"]):not([class*="pgm"]):not([class*="Learned"]):not([class*="fm"]):not([class*="Fm"]):not([class*="bm25"]):not([class*="Bm25"]):not([class*="ann"]):not([class*="Ann"]):not([class*="sparse"]):not([class*="Sparse"]):not([class*="minhash"]):not([class*="MinHash"]) {
   color: #0a1018;
   background: #d7e2f5;
   border-color: #d7e2f5;

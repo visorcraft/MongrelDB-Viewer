@@ -26,6 +26,7 @@ export type TableSummary = {
   hasFm: boolean;
   hasBitmap: boolean;
   hasLearnedRange: boolean;
+  hasBm25: boolean;
   embeddingDims: number[];
 };
 
@@ -105,6 +106,7 @@ export type IndexRadar = {
   ann: number;
   sparse: number;
   minhash: number;
+  bm25: number;
 };
 
 export type SqlResult = {
@@ -304,6 +306,15 @@ export async function reindexDatabase(table?: string) {
   return invoke<ReindexResult>("reindex_database", {
     req: { table: table || null },
   });
+}
+
+export async function bm25Search(req: {
+  table: string;
+  column: string;
+  query: string;
+  k?: number;
+}) {
+  return invoke<SqlResult>("bm25_search", { req });
 }
 
 export async function semanticSearch(req: {

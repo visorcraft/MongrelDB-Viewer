@@ -50,10 +50,10 @@ dirs = "7"
 # resulting root is openable by Kit-backed clients (e.g. Mongrel desktop).
 # Runtime direct mode still uses core/query; server schema inspection uses
 # mongreldb-client's kit_schema HTTP surface.
-mongreldb-core = "0.70.4"
-mongreldb-query = "0.70.4"
-mongreldb-client = "0.70.4"
-mongreldb-kit = "0.70.4"
+mongreldb-core = { path = "../../mongreldb/crates/mongreldb-core", version = "0.71.0" }
+mongreldb-query = { path = "../../mongreldb/crates/mongreldb-query", version = "0.71.0" }
+mongreldb-client = { path = "../../mongreldb/crates/mongreldb-client", version = "0.71.0" }
+mongreldb-kit = { path = "../../mongreldb_kit/crates/mongreldb-kit", version = "0.70.4" }
 
 # Local dense embeddings (default model: all-MiniLM-L6-v2, 384 dims).
 # Text only: image-models pulls an unused image/AV1 stack.
