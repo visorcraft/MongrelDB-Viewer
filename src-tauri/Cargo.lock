@@ -3999,9 +3999,9 @@ dependencies = [
 
 [[package]]
 name = "mongreldb-client"
-version = "0.72.0"
+version = "0.72.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e0e4aa0d8444c42e48e8f95cf30cb93ffad8e89fe7733f249ad0f92cd222484"
+checksum = "c61f38c981f2488ba2aad5048beab0b11157dab5c2aedd9f5392d6ee872de073"
 dependencies = [
  "arrow",
  "base64 0.23.1",
@@ -4023,9 +4023,9 @@ dependencies = [
 
 [[package]]
 name = "mongreldb-core"
-version = "0.72.0"
+version = "0.72.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c2faa6f413d0d07b1804b4c8597032746290c3881ef059c3bb65c647bd81ae7d"
+checksum = "e5b6e6d2379c985b973dc74e632b1def4f9688261f7d460a769f8a9d5d6cf0b9"
 dependencies = [
  "aes-gcm",
  "arc-swap",
@@ -4064,18 +4064,18 @@ dependencies = [
 
 [[package]]
 name = "mongreldb-fault"
-version = "0.72.0"
+version = "0.72.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4cc70f828495f0a263a5e664f5dfd1cd14e80db7d99955c66654255853e10c6"
+checksum = "8307e4c40f4f4fa10a4f431f623f2ea74b4ca65983db89e2d558dbcc885116e1"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "mongreldb-kit"
-version = "0.72.0"
+version = "0.72.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "abfc9dbdeb46217637345e624e3ff6b17c20b111cb23c92c72572dd51764631d"
+checksum = "efb445e277c82fe8eb7ccf5a1fdd7bb67d82da974df5a93796e8785274068146"
 dependencies = [
  "arrow",
  "bincode",
@@ -4093,9 +4093,9 @@ dependencies = [
 
 [[package]]
 name = "mongreldb-kit-core"
-version = "0.72.0"
+version = "0.72.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "39aef9c0b60a4494a6cbe07ab23c1d7e952ad3f500080dd092d18666885cf806"
+checksum = "e712f09bf3e9a1593651c0ec3cade56894f54c518752b879b2df47ac2a74c946"
 dependencies = [
  "hex",
  "regex",
@@ -4107,9 +4107,9 @@ dependencies = [
 
 [[package]]
 name = "mongreldb-log"
-version = "0.72.0"
+version = "0.72.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1028dca79ce11c90bef0c151caa47fcc699139d5a7ef831697f81e111b783df4"
+checksum = "66b0e0c593c11813ea941066ea9a11e9be8029d998c63c5acfa91f60bf2d7041"
 dependencies = [
  "mongreldb-types",
  "serde",
@@ -4119,9 +4119,9 @@ dependencies = [
 
 [[package]]
 name = "mongreldb-protocol"
-version = "0.72.0"
+version = "0.72.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "230e945c2cefb99f1c679c1a83483c9e7c8dffd6fae8c605d2ede6b9f99526cb"
+checksum = "4ee5dd464e6140e2154d89006576c806b1ff1f82128e214265fd26114a2c614f"
 dependencies = [
  "mongreldb-types",
  "prost",
@@ -4138,9 +4138,9 @@ dependencies = [
 
 [[package]]
 name = "mongreldb-query"
-version = "0.72.0"
+version = "0.72.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e143f857f62dee3b96ac7bcc46e7e1a78bb450600bc609ad3a62583649fa1ff3"
+checksum = "8dec9bfd2be09809bb93de00ab4d85151f8c1fae7f6532b54f8e09b4fc3e2368"
 dependencies = [
  "aes-gcm",
  "arrow",
@@ -4165,9 +4165,9 @@ dependencies = [
 
 [[package]]
 name = "mongreldb-types"
-version = "0.72.0"
+version = "0.72.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "790645e15fd9bb19e2cbb03c6ac202625b107724ccd20795db1f58549953e82d"
+checksum = "c1617c1d1c0d35441a127881f80b0ff7858fc5c516a9535aa41f31460be80cfa"
 dependencies = [
  "getrandom 0.4.4",
  "serde",
@@ -4177,7 +4177,7 @@ dependencies = [
 
 [[package]]
 name = "mongreldb-viewer"
-version = "1.15.0"
+version = "1.15.1"
 dependencies = [
  "arrow",
  "async-trait",
@@ -5132,7 +5132,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6e4d69d0fa3e7f6f9cf6b53a0e83e4fc99ba3586f65ce166cff30bd13bb4ad2"
 dependencies = [
  "heck",
- "itertools 0.15.0",
+ "itertools 0.14.0",
  "log",
  "multimap",
  "petgraph",
@@ -5153,7 +5153,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ad9c5423459fa2f729b8d9235fab810aa29628b171467744fc86d21460ad70d"
 dependencies = [
  "anyhow",
- "itertools 0.15.0",
+ "itertools 0.14.0",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
